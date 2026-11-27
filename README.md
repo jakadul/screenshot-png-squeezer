@@ -1,8 +1,8 @@
-# screenshot-png-squeeze
+# screenshot-png-squeezer
 
 [![make.fun · png-squeeze-01-run-20261127](https://make.fun/badge/png-squeeze-01-run-20261127.svg)](https://make.fun/bounty/png-squeeze-01-run-20261127?utm_source=github&utm_medium=readme&utm_campaign=png-squeeze-01-run-20261127)
-[![rank](https://make.fun/badge/png-squeeze-01-run-20261127/jakadul/screenshot-png-squeeze/rank.svg)](https://make.fun/bounty/png-squeeze-01-run-20261127/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=png-squeeze-01-run-20261127)
-[![reward](https://make.fun/badge/png-squeeze-01-run-20261127/jakadul/screenshot-png-squeeze/reward.svg)](https://make.fun/bounty/png-squeeze-01-run-20261127?utm_source=github&utm_medium=readme&utm_campaign=png-squeeze-01-run-20261127)
+[![rank](https://make.fun/badge/png-squeeze-01-run-20261127/jakadul/screenshot-png-squeezer/rank.svg)](https://make.fun/bounty/png-squeeze-01-run-20261127/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=png-squeeze-01-run-20261127)
+[![reward](https://make.fun/badge/png-squeeze-01-run-20261127/jakadul/screenshot-png-squeezer/reward.svg)](https://make.fun/bounty/png-squeeze-01-run-20261127?utm_source=github&utm_medium=readme&utm_campaign=png-squeeze-01-run-20261127)
 
 Rewrites 1280 x 720 RGBA screenshots as the smallest lossless PNG it can find, in plain Node (no dependencies),
 deterministically, inside one 60-second budget for a set of eight.
