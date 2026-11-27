@@ -27,6 +27,7 @@ function buffers(n) {
       lens: new Uint16Array(2 * n + 1024),
       dists: new Uint16Array(2 * n + 1024),
       views: [0, 1, 2, 3].map(() => new Uint32Array(words)),
+      cont: new Uint8Array(n + 1),
     };
   }
   return pool;
@@ -56,8 +57,9 @@ function extend(data, w, a, b, len, limit) {
 }
 
 /**
- * {start, len, dist}: the matches of position i are len/dist[start[i] .. start[i + 1]), lengths ascending. `depth`
- * bounds the tree nodes visited a position.
+ * {start, len, dist, cont}: the matches of position i are len/dist[start[i] .. start[i + 1]), lengths ascending;
+ * cont marks the positions that only continue the matches before them. `depth` bounds the tree nodes visited a
+ * position.
  */
 export function findMatches(data, { depth = 512 } = {}) {
   const n = data.length;
@@ -152,5 +154,28 @@ export function findMatches(data, { depth = 512 } = {}) {
     }
   }
   start[n] = top;
-  return { start, len: lens, dist: dists };
+  return { start, len: lens, dist: dists, cont: continued(start, lens, dists, n, buf.cont) };
+}
+
+/**
+ * cont[x] = 1 when the matches of position x are just those of the position before it, each one byte shorter at the
+ * same distance (a match of the longest length may also stay that long). The parse uses it to skip lengths the next
+ * position offers as cheaply (deflate.mjs optimalParse).
+ */
+function continued(start, lens, dists, n, cont) {
+  cont[0] = 0;
+  cont[n] = 0;
+  for (let x = 1; x < n; x++) {
+    const a = start[x - 1];
+    const b = start[x];
+    const c = start[x + 1];
+    let k = a;
+    while (k < b && lens[k] - 1 < 3) k++;
+    let same = c - b === b - k;
+    for (let q = b; same && q < c; q++, k++) {
+      same = dists[q] === dists[k] && (lens[q] === lens[k] - 1 || (lens[k] === MAX_LEN && lens[q] === MAX_LEN));
+    }
+    cont[x] = same ? 1 : 0;
+  }
+  return cont;
 }

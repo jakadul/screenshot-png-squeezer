@@ -24,7 +24,9 @@ deterministically, inside one 60-second budget for a set of eight.
 2. **Filters.** Each form is weighed by zlib (level 7) under unfiltered rows, Sub, Up, Paeth, a distinct-pairs
    heuristic and per-row brute force; the smallest goes on. zlib only ranks the choices; it does not write the file.
 3. **DEFLATE.** Every position's matches come from the binary-tree match finder (depth 512). The parse is a shortest
-   path over bit costs taken from the previous parse's own statistics (zopfli's idea). One round over the whole image
+   path over bit costs taken from the previous parse's own statistics (zopfli's idea). It weighs every length of
+   every match, but skips a position when the next one only continues its matches at no greater cost, which is exact
+   and skips most positions of a screenshot. One round over the whole image
    sets the prices. Then the parse is split into blocks by dynamic programming over 64 candidate points, using each
    block's exact Huffman size, and each point is refined on a grid eight times finer. Each block is then re-parsed
    from two seeds: the symbols it already had, and a greedy parse that keeps only matches of 32 bytes or more. The
@@ -34,8 +36,8 @@ deterministically, inside one 60-second budget for a set of eight.
 4. **Safety.** The stream is inflated back and compared before it is kept, and any failure falls back to zlib, so
    every instance is answered.
 
-On the kit's practice set this scores 783,872, against 420,399 for the house baseline (fixed-paeth). It takes about
-22 s on one core under Node 22.
+On the kit's practice set this scores 789,012, against 420,399 for the house baseline (fixed-paeth). It takes about
+26 s on one core under Node 22.
 
 ## Run it
 

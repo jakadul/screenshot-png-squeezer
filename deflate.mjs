@@ -213,8 +213,10 @@ function costsFromCounts(ll, dd, llCost, dCost) {
   for (let s = 0; s < 30; s++) dCost[s] = dd[s] === 0 ? lt + 1 : lt - Math.log2(dd[s]);
 }
 
-/** Lengths weighed past the reach of the previous distance before only the longest is (optimalParse). */
-let SPAN = 16;
+/** Whether the parse skips the lengths a continued position offers as cheaply (exact; off only to test it). */
+let PRUNE = true;
+const lstep = new Float64Array(259);
+const drops = new Uint16Array(259);
 
 let dpCost = null;
 let dpLen = null;
@@ -239,7 +241,12 @@ function optimalParse(data, m, s, e, llCost, dCost, out) {
   for (let l = 3; l < 259; l++) lcost[l] = llCost[LEN_SYM[l]] + LEN_EXTRA[l];
   const dsymCost = new Float64Array(30);
   for (let d = 0; d < 30; d++) dsymCost[d] = dCost[d] + DIST_XBITS[d];
-  const { start, len, dist } = m;
+  const { start, len, dist, cont } = m;
+  // What each length costs over the one a byte shorter, and the lengths where that is negative (a longer length's
+  // code can be the cheaper one), which a dominated position must still weigh.
+  for (let l = 4; l < 259; l++) lstep[l] = lcost[l] - lcost[l - 1];
+  let nDrops = 0;
+  for (let l = 4; l < 259; l++) if (lstep[l] < 0) drops[nDrops++] = l;
   for (let i = s; i < e; i++) {
     const j = i - s;
     const c = cost[j];
@@ -251,6 +258,11 @@ function optimalParse(data, m, s, e, llCost, dCost, out) {
     const a = start[i];
     const b = start[i + 1];
     const room = e - i;
+    // Dominated: the next position continues this one's matches (each length l > 3 offered here is offered there as
+    // l - 1, at the same distance, to the same byte) and costs `delta` more, at most 0. Then only length 3 and the
+    // few lengths that cost less than delta over the length a byte shorter can still win from here.
+    const delta = cost[j + 1] - c;
+    const dominated = PRUNE && cont[i + 1] === 1 && i + 1 < e && delta <= 0;
     let prevL = 2;
     for (let k = a; k < b; k++) {
       let L = len[k];
@@ -258,23 +270,34 @@ function optimalParse(data, m, s, e, llCost, dCost, out) {
       if (L <= prevL) break;
       const d = dist[k];
       const dc = c + dsymCost[DIST_SYM[d]];
-      // Every length up to SPAN past the last distance's reach, then the longest: the middle of a long range is
-      // skipped (a parse rarely wants a long match cut short there).
-      const hi = L - prevL > SPAN ? prevL + SPAN : L;
-      for (let l = prevL + 1; l <= hi; l++) {
+      if (dominated) {
+        if (prevL === 2) {
+          const nc = dc + lcost[3];
+          if (nc < cost[j + 3]) {
+            cost[j + 3] = nc;
+            plen[j + 3] = 3;
+            pdist[j + 3] = d;
+          }
+        }
+        for (let q = 0; q < nDrops; q++) {
+          const l = drops[q];
+          if (l <= prevL || l > L || lstep[l] >= delta) continue;
+          const nc = dc + lcost[l];
+          if (nc < cost[j + l]) {
+            cost[j + l] = nc;
+            plen[j + l] = l;
+            pdist[j + l] = d;
+          }
+        }
+        prevL = L;
+        continue;
+      }
+      for (let l = prevL + 1; l <= L; l++) {
         const nc = dc + lcost[l];
         if (nc < cost[j + l]) {
           cost[j + l] = nc;
           plen[j + l] = l;
           pdist[j + l] = d;
-        }
-      }
-      if (hi < L) {
-        const nc = dc + lcost[L];
-        if (nc < cost[j + L]) {
-          cost[j + L] = nc;
-          plen[j + L] = L;
-          pdist[j + L] = d;
         }
       }
       prevL = L;
@@ -433,16 +456,16 @@ function optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe) {
 }
 
 /**
- * Raw DEFLATE of `data`. Options: depth (the match finder's), span (lengths weighed per match), warmup (rounds over the
- * whole data as one block), splits (rounds of splitting the parse so far into blocks and optimising each), cands (the
- * split points weighed), iterations, patience, literalSeed and probe (each block's rounds: optimizeRange), log (a
+ * Raw DEFLATE of `data`. Options: depth (the match finder's), warmup (rounds over the whole data as one block),
+ * splits (rounds of splitting the parse so far into blocks and optimising each), cands (the split points weighed),
+ * iterations, patience, literalSeed and probe (each block's rounds: optimizeRange), prune (optimalParse), log (a
  * function told what each stage reached).
  */
-export function deflateRaw(data, { depth = 512, span = 16, warmup = 1, splits = 1, cands = 64, iterations = 4, patience = 2, literalSeed = 32, probe = 2, log = null } = {}) {
+export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 64, iterations = 4, patience = 2, literalSeed = 32, probe = 2, prune = true, log = null } = {}) {
   const lap = (what) => {
     if (log !== null) log(what);
   };
-  SPAN = span;
+  PRUNE = prune;
   const m = findMatches(data, { depth });
   lap('matches');
   const g = new Parse(1 << 16);
