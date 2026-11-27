@@ -78,6 +78,10 @@ export function readPng(bytes) {
     const f = raw[y * (stride + 1)];
     const src = y * (stride + 1) + 1;
     const o = y * stride;
+    if (f === 0) {
+      px.set(raw.subarray(src, src + stride), o);
+      continue;
+    }
     for (let x = 0; x < stride; x++) {
       const a = x >= bpp ? px[o + x - bpp] : 0;
       const b = y > 0 ? px[o + x - stride] : 0;
