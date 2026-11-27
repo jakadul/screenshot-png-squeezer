@@ -29,15 +29,15 @@ deterministically, inside one 60-second budget for a set of eight.
    and skips most positions of a screenshot. One round over the whole image
    sets the prices. Then the parse is split into blocks by dynamic programming over 64 candidate points, using each
    block's exact Huffman size, and each point is refined on a grid eight times finer. Each block is then re-parsed
-   from two seeds: the symbols it already had, and a greedy parse that keeps only matches of 32 bytes or more. The
-   second seed makes literals cheap, which photo-like regions need; starting from whole-image prices they would only
-   drift there slowly. Huffman codes are length-limited by package-merge. The code-length header uses the cheapest of
+   from the symbols it already had and, when it costs 0.4 bits a byte or more, also from a greedy parse that keeps
+   only matches of 32 bytes or more. That second seed makes literals cheap, which photo-like regions need; starting
+   from whole-image prices they would only drift there slowly. Huffman codes are length-limited by package-merge. The code-length header uses the cheapest of
    its eight run-length variants.
 4. **Safety.** The stream is inflated back and compared before it is kept, and any failure falls back to zlib, so
    every instance is answered.
 
-On the kit's practice set this scores 789,012, against 420,399 for the house baseline (fixed-paeth). It takes about
-26 s on one core under Node 22.
+On the kit's practice set this scores 789,291, against 420,399 for the house baseline (fixed-paeth). It takes about
+24 s on one core under Node 22.
 
 ## Run it
 
