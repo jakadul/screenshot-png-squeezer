@@ -500,7 +500,7 @@ function optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe) {
  * iterations, patience, literalSeed, literalBits and probe (each block's rounds: optimizeRange), prune (optimalParse), log (a
  * function told what each stage reached).
  */
-export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 64, iterations = 4, patience = 2, literalSeed = 32, literalBits = 0.4, probe = 2, prune = true, log = null } = {}) {
+export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 64, iterations = 3, patience = 2, literalSeed = 32, literalBits = 0.4, probe = 2, prune = true, log = null } = {}) {
   const lap = (what) => {
     if (log !== null) log(what);
   };
