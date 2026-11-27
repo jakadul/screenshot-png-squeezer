@@ -217,6 +217,7 @@ function costsFromCounts(ll, dd, llCost, dCost) {
 let PRUNE = true;
 const lstep = new Float64Array(259);
 const drops = new Uint16Array(259);
+const maxGain = new Float64Array(259);
 
 let dpCost = null;
 let dpLen = null;
@@ -247,9 +248,21 @@ function optimalParse(data, m, s, e, llCost, dCost, out) {
   for (let l = 4; l < 259; l++) lstep[l] = lcost[l] - lcost[l - 1];
   let nDrops = 0;
   for (let l = 4; l < 259; l++) if (lstep[l] < 0) drops[nDrops++] = l;
+  // The most a length can cost over the length k bytes shorter, for each k: a position k bytes past an anchor (the last
+  // position whose lengths were all weighed, its matches continued since) that costs at least that much more than the
+  // anchor has nothing to offer within the anchor's reach that the anchor did not offer as cheaply.
+  for (let k = 1; k < 259; k++) {
+    let g = -Infinity;
+    for (let l = 3; l + k < 259; l++) g = Math.max(g, lcost[l + k] - lcost[l]);
+    maxGain[k] = g;
+  }
+  let anchor = -1;
+  let anchorCost = 0;
+  let anchorReach = 0;
   for (let i = s; i < e; i++) {
     const j = i - s;
     const c = cost[j];
+    if (cont[i] === 0) anchor = -1;
     const lc = c + llCost[data[i]];
     if (lc < cost[j + 1]) {
       cost[j + 1] = lc;
@@ -263,6 +276,16 @@ function optimalParse(data, m, s, e, llCost, dCost, out) {
     // few lengths that cost less than delta over the length a byte shorter can still win from here.
     const delta = cost[j + 1] - c;
     const dominated = PRUNE && cont[i + 1] === 1 && i + 1 < e && delta <= 0;
+    // Covered: the targets up to `covered` were offered as cheaply by the anchor; else this position is the anchor.
+    let covered = 0;
+    if (!dominated && PRUNE) {
+      if (anchor >= 0 && i - anchor < 259 && c - anchorCost >= maxGain[i - anchor]) covered = anchorReach;
+      else if (b > a) {
+        anchor = i;
+        anchorCost = c;
+        anchorReach = i + Math.min(len[b - 1], room);
+      }
+    }
     let prevL = 2;
     for (let k = a; k < b; k++) {
       let L = len[k];
@@ -270,6 +293,11 @@ function optimalParse(data, m, s, e, llCost, dCost, out) {
       if (L <= prevL) break;
       const d = dist[k];
       const dc = c + dsymCost[DIST_SYM[d]];
+      if (i + L <= covered) {
+        prevL = L;
+        continue;
+      }
+      if (i + prevL < covered) prevL = covered - i;
       if (dominated) {
         if (prevL === 2) {
           const nc = dc + lcost[3];
