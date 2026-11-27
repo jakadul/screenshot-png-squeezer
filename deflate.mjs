@@ -2,7 +2,7 @@
 // statistics change, and each block's parse found by shortest path over the bit costs of its own Huffman codes,
 // iterated until the costs settle (the method of zopfli's squeeze, written here from its description).
 
-import { BitWriter, canonicalCodes, codeLengths, planHeader } from './huffman.mjs';
+import { BitWriter, canonicalCodes, codeLengths, planHeader, rleFriendly } from './huffman.mjs';
 import { findMatches } from './matches.mjs';
 
 // Length and distance symbol tables (RFC 1951 3.2.5).
@@ -356,9 +356,20 @@ function writeBlock(w, p, a, b, last) {
   const ll = new Uint32Array(286);
   const dd = new Uint32Array(30);
   countsOf(p, a, b, ll, dd);
-  const llLens = codeLengths(ll, 15);
-  const dLens = codeLengths(dd, 15);
-  const h = planHeader(llLens, dLens);
+  // The code lengths of the counts, or of the counts evened out for a cheaper header: whichever block is smaller.
+  const llChoices = [codeLengths(ll, 15), codeLengths(rleFriendly(ll), 15)];
+  const dChoices = [codeLengths(dd, 15), codeLengths(rleFriendly(dd), 15)];
+  let best = null;
+  for (const llL of llChoices) {
+    for (const dL of dChoices) {
+      const hh = planHeader(llL, dL);
+      let bits = hh.bits;
+      for (let x = 0; x < 286; x++) bits += ll[x] * llL[x];
+      for (let x = 0; x < 30; x++) bits += dd[x] * dL[x];
+      if (best === null || bits < best.bits) best = { bits, llLens: llL, dLens: dL, h: hh };
+    }
+  }
+  const { llLens, dLens, h } = best;
   const llCodes = canonicalCodes(llLens);
   const dCodes = canonicalCodes(dLens);
   w.bits(last ? 1 : 0, 1);

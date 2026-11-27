@@ -105,6 +105,49 @@ function huffmanDepths(freqs, syms, out) {
   return deepest;
 }
 
+/**
+ * Counts evened out so their code lengths come in runs the header's run-length codes write cheaply (zopfli's
+ * OptimizeHuffmanForRle, from its description): stretches of similar counts take their mean, while runs already long
+ * enough to encode well are left alone. Returns a new array; the caller keeps whichever lengths cost less in all.
+ */
+export function rleFriendly(counts) {
+  const c = Float64Array.from(counts);
+  let length = c.length;
+  while (length > 0 && c[length - 1] === 0) length--;
+  if (length === 0) return c;
+  const good = new Uint8Array(length);
+  let symbol = c[0];
+  let stride = 0;
+  for (let i = 0; i <= length; i++) {
+    if (i === length || c[i] !== symbol) {
+      if ((symbol === 0 && stride >= 5) || (symbol !== 0 && stride >= 7)) for (let k = 0; k < stride; k++) good[i - k - 1] = 1;
+      stride = 1;
+      if (i !== length) symbol = c[i];
+    } else stride++;
+  }
+  stride = 0;
+  let limit = c[0];
+  let sum = 0;
+  for (let i = 0; i <= length; i++) {
+    if (i === length || good[i] === 1 || Math.abs(c[i] - limit) >= 4) {
+      if (stride >= 4 || (stride >= 3 && sum === 0)) {
+        let v = Math.floor((sum + Math.floor(stride / 2)) / stride);
+        if (v < 1) v = 1;
+        if (sum === 0) v = 0;
+        for (let k = 0; k < stride; k++) c[i - k - 1] = v;
+      }
+      stride = 0;
+      sum = 0;
+      if (i < length - 3) limit = Math.floor((c[i] + c[i + 1] + c[i + 2] + c[i + 3] + 2) / 4);
+      else if (i < length) limit = c[i];
+      else limit = 0;
+    }
+    stride++;
+    if (i !== length) sum += c[i];
+  }
+  return c;
+}
+
 /** Canonical codes (bit-reversed, ready for LSB-first writing) for code lengths. */
 export function canonicalCodes(lengths, out = new Uint16Array(lengths.length)) {
   const count = new Uint16Array(16);
