@@ -497,10 +497,10 @@ function optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe) {
 /**
  * Raw DEFLATE of `data`. Options: depth (the match finder's), warmup (rounds over the whole data as one block),
  * splits (rounds of splitting the parse so far into blocks and optimising each), cands (the split points weighed),
- * iterations, patience, literalSeed and probe (each block's rounds: optimizeRange), prune (optimalParse), log (a
+ * iterations, patience, literalSeed, literalBits and probe (each block's rounds: optimizeRange), prune (optimalParse), log (a
  * function told what each stage reached).
  */
-export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 64, iterations = 4, patience = 2, literalSeed = 32, probe = 2, prune = true, log = null } = {}) {
+export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 64, iterations = 4, patience = 2, literalSeed = 32, literalBits = 0.4, probe = 2, prune = true, log = null } = {}) {
   const lap = (what) => {
     if (log !== null) log(what);
   };
@@ -522,7 +522,8 @@ export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 
     // pixels may need (the costs from the whole image make them dear, and rounds from there drift down slowly).
     const seedsOf = (k, s, e) => {
       const seeds = [sliceParse(prev.parse, points[k], points[k + 1])];
-      if (literalSeed > 0) {
+      // Only a block dear enough to hold photo-like pixels (`literalBits` bits a byte or more) is worth the second.
+      if (literalSeed > 0 && rangeBits(seeds[0], 0, seeds[0].n) >= literalBits * (e - s)) {
         const q = new Parse(1024);
         greedy(data, m, s, e, q, literalSeed);
         seeds.push(q);
