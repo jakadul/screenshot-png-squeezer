@@ -152,7 +152,7 @@ export function chooseFilters(form, width, height, how) {
   for (let y = 0; y < height; y++) {
     let best = Infinity;
     let pick = 0;
-    for (let t = 0; t < 4; t++) {
+    for (let t = 0; t < 5; t++) {
       const o = t * (stride + 1);
       trial[o] = t;
       filterRow(t, form.samples, y * stride, stride, form.bpp, y === 0, trial, o + 1);
