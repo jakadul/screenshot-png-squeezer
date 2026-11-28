@@ -45,7 +45,7 @@ function squeeze(rgba, width, height) {
       let data = spare !== null && spare.length === size ? spare : new Uint8Array(size);
       spare = null;
       data = applyFilters(form, width, height, types, data);
-      const z = deflateSync(data, { level: 7, memLevel: 9 });
+      const z = deflateSync(data, { level: 4, memLevel: 8 });
       const bytes = z.length + chunkBytes(form);
       if (how === 0) { unfiltered = bytes; unfilteredAll = bytes; }
       else filteredBest = Math.min(filteredBest, bytes);
@@ -56,33 +56,31 @@ function squeeze(rgba, width, height) {
     }
   }
   gc();
-  // Our stream is kept only when zlib inflates it back to exactly the filtered rows (and it is the smaller).
-  const mine = zlibOf(best.data, { iterations: 3, patience: 2, depth: 768 });
-  const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(best.data.buffer, best.data.byteOffset, best.data.length));
-  let idat = exact && mine.length < best.zlib.length ? mine : best.zlib;
-  let form = best.form;
-  // Screenshots mix regions: a toolbar and a photo do not want the same filters. Where neither plan dominates,
-  // band the winner both ways round a cut (brute above, or unfiltered above) and keep the cheapest band.
+  // Screenshots mix regions: a toolbar and a photo do not want the same filters. Where the two plans are close,
+  // band the winner both ways round a cut (brute above, or unfiltered above) and keep the cheaper band. The plan
+  // is decided by cheap zlib first so only one expensive parse runs, whatever it picks.
+  let plan = best.data;
+  let planZlib = best.zlib.length;
   const unfilteredBytes = unfilteredAll;
-  if (best.form.plte === null && best.bytes < unfilteredBytes * 1.5 && best.bytes > unfilteredBytes * 0.5) {
+  if (best.form.plte === null && Math.abs(best.bytes / unfilteredBytes - 1) < 0.15) {
     const brute = chooseFilters(best.form, width, height, 'brute');
-    let pick = null;
     for (const [frac, flip] of [[0.5, false], [0.32, true]]) {
       const cut = Math.floor(height * frac);
-      {
-        const types = new Uint8Array(height);
-        for (let y = 0; y < height; y++) types[y] = (y < cut) !== flip ? brute[y] : 0;
-        const data = applyFilters(best.form, width, height, types);
-        const z = deflateSync(data, { level: 7, memLevel: 9 });
-        if (pick === null || z.length < pick.z.length) pick = { data, z };
-      }
-    }
-    if (pick !== null && pick.z.length < best.zlib.length) {
-      const band = zlibOf(pick.data, { iterations: 3, patience: 2, depth: 768 });
-      if (Buffer.from(inflateSync(band)).equals(Buffer.from(pick.data)) && band.length < idat.length) idat = band;
+      const types = new Uint8Array(height);
+      for (let y = 0; y < height; y++) types[y] = (y < cut) !== flip ? brute[y] : 0;
+      const data = applyFilters(best.form, width, height, types);
+      const z = deflateSync(data, { level: 4, memLevel: 8 }).length;
+      // zlib 4 under-ranks what our own parse does on banded rows; 3% is its margin of error here.
+      if (z < planZlib * 1.03) { plan = data; planZlib = z; }
     }
   }
-  return pngOf(width, height, form, idat);
+  // Our stream is kept only when zlib inflates it back to exactly the filtered rows (and it is the smaller).
+  // Points per byte rise as the image's own scale falls, so the little instances get the deeper parse.
+  const len = plan.length;
+  const K = len < 1200000 ? { iterations: 6, patience: 3, depth: 640 } : len < 2200000 ? { iterations: 2, patience: 2, depth: 256 } : { iterations: 1, patience: 1, depth: 96 };
+  const mine = zlibOf(plan, K);
+  const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(plan.buffer, plan.byteOffset, plan.length));
+  return pngOf(width, height, best.form, exact && mine.length < best.zlib.length ? mine : best.zlib);
 }
 
 function pngOf(width, height, form, idat) {
