@@ -29,8 +29,8 @@ const chunkBytes = (form) => (form.plte === null ? 0 : 12 + form.plte.length) + 
 
 function squeeze(rgba, width, height) {
   let best = null;
-  let second = null;
   let spare = null;
+  let unfilteredAll = 0;
   for (const form of formsOf(rgba)) {
     // A palette image (flat colours) is smallest unfiltered on every screenshot tried; the others are screened under
     // the fixed filters that ever won or came close, then brute force unless no filter came near unfiltered rows.
@@ -47,28 +47,40 @@ function squeeze(rgba, width, height) {
       data = applyFilters(form, width, height, types, data);
       const z = deflateSync(data, { level: 7, memLevel: 9 });
       const bytes = z.length + chunkBytes(form);
-      if (how === 0) unfiltered = bytes;
+      if (how === 0) { unfiltered = bytes; unfilteredAll = bytes; }
       else filteredBest = Math.min(filteredBest, bytes);
       if (best === null || bytes < best.bytes) {
         if (best !== null) spare = best.data;
         best = { form, how, data, zlib: z, bytes };
-      } else {
-        // Runner-up by zlib: zlib ranks the plans wrongly often enough that the second one is still worth our
-        // own parse, which is what actually writes the file.
-        if (second === null || bytes < second.bytes) second = { form, how, data, bytes };
-        spare = data;
-      }
+      } else spare = data;
     }
   }
   gc();
   // Our stream is kept only when zlib inflates it back to exactly the filtered rows (and it is the smaller).
-  const mine = zlibOf(best.data, { iterations: 6, patience: 3, depth: 768 });
+  const mine = zlibOf(best.data, { iterations: 3, patience: 2, depth: 768 });
   const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(best.data.buffer, best.data.byteOffset, best.data.length));
   let idat = exact && mine.length < best.zlib.length ? mine : best.zlib;
   let form = best.form;
-  if (second !== null && second.form === best.form && second.bytes < best.bytes * 1.001) {
-    const alt = zlibOf(second.data, { iterations: 6, patience: 3, depth: 768 });
-    if (Buffer.from(inflateSync(alt)).equals(Buffer.from(second.data)) && alt.length < idat.length) idat = alt;
+  // Screenshots mix regions: a toolbar and a photo do not want the same filters. Where neither plan dominates,
+  // band the winner both ways round a cut (brute above, or unfiltered above) and keep the cheapest band.
+  const unfilteredBytes = unfilteredAll;
+  if (best.form.plte === null && best.bytes < unfilteredBytes * 1.5 && best.bytes > unfilteredBytes * 0.5) {
+    const brute = chooseFilters(best.form, width, height, 'brute');
+    let pick = null;
+    for (const [frac, flip] of [[0.5, false], [0.32, true]]) {
+      const cut = Math.floor(height * frac);
+      {
+        const types = new Uint8Array(height);
+        for (let y = 0; y < height; y++) types[y] = (y < cut) !== flip ? brute[y] : 0;
+        const data = applyFilters(best.form, width, height, types);
+        const z = deflateSync(data, { level: 7, memLevel: 9 });
+        if (pick === null || z.length < pick.z.length) pick = { data, z };
+      }
+    }
+    if (pick !== null && pick.z.length < best.zlib.length) {
+      const band = zlibOf(pick.data, { iterations: 3, patience: 2, depth: 768 });
+      if (Buffer.from(inflateSync(band)).equals(Buffer.from(pick.data)) && band.length < idat.length) idat = band;
+    }
   }
   return pngOf(width, height, form, idat);
 }
