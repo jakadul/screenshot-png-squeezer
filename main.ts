@@ -55,19 +55,19 @@ function squeeze(rgba, width, height) {
       } else {
         // Runner-up by zlib: zlib ranks the plans wrongly often enough that the second one is still worth our
         // own parse, which is what actually writes the file.
-        if (second === null || bytes < second.bytes) second = { form, how, data };
+        if (second === null || bytes < second.bytes) second = { form, how, data, bytes };
         spare = data;
       }
     }
   }
   gc();
   // Our stream is kept only when zlib inflates it back to exactly the filtered rows (and it is the smaller).
-  const mine = zlibOf(best.data, { iterations: 5, patience: 3, depth: 896 });
+  const mine = zlibOf(best.data, { iterations: 6, patience: 3, depth: 768 });
   const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(best.data.buffer, best.data.byteOffset, best.data.length));
   let idat = exact && mine.length < best.zlib.length ? mine : best.zlib;
   let form = best.form;
-  if (second !== null && second.form === best.form) {
-    const alt = zlibOf(second.data, { iterations: 5, patience: 3, depth: 896 });
+  if (second !== null && second.form === best.form && second.bytes < best.bytes * 1.001) {
+    const alt = zlibOf(second.data, { iterations: 6, patience: 3, depth: 768 });
     if (Buffer.from(inflateSync(alt)).equals(Buffer.from(second.data)) && alt.length < idat.length) idat = alt;
   }
   return pngOf(width, height, form, idat);
