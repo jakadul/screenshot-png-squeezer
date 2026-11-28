@@ -82,10 +82,10 @@ function squeeze(rgba, width, height) {
   // Every instance's bytes cost the same wall second, but a byte is worth 13x more on the smallest ones: spend there.
   const K =
     plan.length < 1200000
-      ? { iterations: 16, patience: 10, depth: 1536 }
+      ? { iterations: 8, patience: 5, depth: 768 }
       : best.form.bpp === 4
-        ? { iterations: 14, patience: 8, depth: 2048 }
-        : { iterations: 14, patience: 8, depth: 2048 };
+        ? { iterations: 7, patience: 5, depth: 768 }
+        : { iterations: 7, patience: 5, depth: 768 };
   const mine = zlibOf(plan, K);
   const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(plan.buffer, plan.byteOffset, plan.length));
   return pngOf(width, height, best.form, exact && mine.length < best.zlib.length ? mine : best.zlib);
