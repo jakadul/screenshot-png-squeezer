@@ -82,10 +82,10 @@ function squeeze(rgba, width, height) {
   // Every instance's bytes cost the same wall second, but a byte is worth 13x more on the smallest ones: spend there.
   const K =
     plan.length < 1200000
-      ? { iterations: 7, patience: 4, depth: 640 }
+      ? { iterations: 10, patience: 5, depth: 640 }
       : best.form.bpp === 4
-        ? { iterations: 3, patience: 3, depth: 384 }
-        : { iterations: 3, patience: 2, depth: 512 };
+        ? { iterations: 6, patience: 4, depth: 512 }
+        : { iterations: 6, patience: 4, depth: 512 };
   const mine = zlibOf(plan, K);
   const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(plan.buffer, plan.byteOffset, plan.length));
   return pngOf(width, height, best.form, exact && mine.length < best.zlib.length ? mine : best.zlib);
@@ -104,7 +104,8 @@ for (const id of readdirSync(I).sort()) {
   let png;
   try {
     png = squeeze(rgba, width, height);
-  } catch {
+  } catch (e) {
+    if (process.env.DBG) console.error(id, e && e.message);
     // Never leave an instance unanswered: the RGBA rows unfiltered, by zlib.
     const form = { colourType: 6, bpp: 4, samples: rgba, plte: null, trns: null };
     png = pngOf(width, height, form, deflateSync(applyFilters(form, width, height, new Uint8Array(height)), { level: 9 }));

@@ -2,6 +2,7 @@
 // statistics change, and each block's parse found by shortest path over the bit costs of its own Huffman codes,
 // iterated until the costs settle (the method of zopfli's squeeze, written here from its description).
 
+import { readFileSync } from 'node:fs';
 import { BitWriter, canonicalCodes, codeLengths, planHeader, rleFriendly } from './huffman.mjs';
 import { findMatches } from './matches.mjs';
 
@@ -235,6 +236,7 @@ let dpDist = null;
 /** The cheapest parse of bytes [s, e) under the symbol costs, appended to `out`. */
 let rndNow = null;
 function optimalParse(data, m, s, e, llCost, dCost, out, jitter = 0) {
+  if (W !== null && !process.env.NO_WASM) return optimalParseWasm(data, s, e, llCost, dCost, out, jitter);
   const n = e - s;
   if (dpCost === null || dpCost.length < n + 1) {
     // Allocated once at the largest size expected (a 1280 x 720 RGBA image), so memory is not churned.
@@ -519,7 +521,8 @@ export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 
     if (log !== null) log(what);
   };
   PRUNE = prune;
-  const m = findMatches(data, { depth });
+  const useWasm = W !== null && !process.env.NO_WASM;
+  const m = useWasm ? wasmSetup(data, depth) : findMatches(data, { depth });
   lap('matches');
   const g = new Parse(1 << 16);
   greedy(data, m, 0, data.length, g);
@@ -584,4 +587,83 @@ export function zlibOf(data, opts) {
   out[raw.length + 4] = (ad >>> 8) & 255;
   out[raw.length + 5] = ad & 255;
   return out;
+}
+
+// ---- wasm: the match finder and the parse DP (dp.c, fm.c), same algorithms, one call per deflate ----
+let W = null;
+try {
+  const mod = new WebAssembly.Module(readFileSync(new URL('./dp.wasm', import.meta.url)));
+  W = new WebAssembly.Instance(mod, {}).exports;
+  W.tables();
+} catch {
+  W = null;
+}
+let wasmPairs = 0;
+const heap8 = () => new Uint8Array(W.memory.buffer);
+const heap16 = () => new Uint16Array(W.memory.buffer);
+const heap32 = () => new Int32Array(W.memory.buffer);
+const heapF = () => new Float64Array(W.memory.buffer);
+
+/** Place the data in wasm, find its matches there and hand the lists to the parse; one pass per call. */
+function wasmSetup(data, depth) {
+  const BASE = 1 << 21;
+  const n = data.length;
+  // Two grows: the finder's own size first, then the parse's, which depends on the pair count it returns.
+  let pages = Math.ceil((BASE + (1 << 20) * 4 + n * 46 + 131072) / 65536);
+  let have = W.memory.buffer.byteLength / 65536;
+  if (pages > have) W.memory.grow(pages - have);
+  W.fm_base(BASE);
+  const fmEnd = W.fm_place(n);
+  const dp0 = W.fm_data();
+  heap8().set(data, dp0);
+  heap8().fill(0, dp0 + n, dp0 + n + 8); // the JS finder reads past the end into zero padding
+  wasmPairs = W.fm_run(n, depth);
+  W.setbase((fmEnd + 15) & ~15);
+  pages = Math.ceil(((fmEnd + 15) + (n + 1) * 26 + wasmPairs * 6 + 400000) / 65536);
+  have = W.memory.buffer.byteLength / 65536;
+  if (pages > have) W.memory.grow(pages - have);
+  const dps = W.place(n, wasmPairs, n);
+  if (dps > W.memory.buffer.byteLength) throw new Error('wasm out of memory');
+  heap8().set(data, W.p_data()); // the parse prices literals off its own copy of the bytes
+  heap32().set(heap32().subarray(W.fm_start() / 4, W.fm_start() / 4 + n + 1), W.p_start() / 4);
+  heap16().set(heap16().subarray(W.fm_len() / 2, W.fm_len() / 2 + wasmPairs), W.p_len() / 2);
+  heap16().set(heap16().subarray(W.fm_dist() / 2, W.fm_dist() / 2 + wasmPairs), W.p_dist() / 2);
+  heap8().set(heap8().subarray(W.fm_cont(), W.fm_cont() + n + 1), W.p_cont());
+  // Zero-copy views for the stages that still run in JS (the greedy seed).
+  const h32 = heap32();
+  const h16 = heap16();
+  const h8 = heap8();
+  return {
+    start: h32.subarray(W.p_start() / 4, W.p_start() / 4 + n + 1),
+    len: h16.subarray(W.p_len() / 2, W.p_len() / 2 + wasmPairs),
+    dist: h16.subarray(W.p_dist() / 2, W.p_dist() / 2 + wasmPairs),
+    cont: h8.subarray(W.p_cont(), W.p_cont() + n + 1),
+  };
+}
+
+let wasmSeed = 1;
+/** The wasm DP: costs in, the parse out, in the order the JS path would have pushed it. */
+function optimalParseWasm(data, s, e, llCost, dCost, out, jitter) {
+  heapF().set(llCost, W.p_ll() / 8);
+  heapF().set(dCost, W.p_dc() / 8);
+  const bits = W.dp(s, e, jitter, wasmSeed++);
+  const n = e - s;
+  const plen = heap16().subarray(W.p_plen() / 2, W.p_plen() / 2 + n + 1);
+  const pdist = heap16().subarray(W.p_pdist() / 2, W.p_pdist() / 2 + n + 1);
+  const first = out.n;
+  for (let j = n; j > 0; ) {
+    const l = plen[j];
+    if (l === 1) out.push(0, data[s + j - 1]);
+    else out.push(l, pdist[j]);
+    j -= l;
+  }
+  for (let x = first, y = out.n - 1; x < y; x++, y--) {
+    let t = out.len[x];
+    out.len[x] = out.len[y];
+    out.len[y] = t;
+    t = out.val[x];
+    out.val[x] = out.val[y];
+    out.val[y] = t;
+  }
+  return bits;
 }
