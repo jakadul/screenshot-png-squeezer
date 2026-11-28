@@ -62,9 +62,12 @@ function squeeze(rgba, width, height) {
   let plan = best.data;
   let planZlib = best.zlib.length;
   const unfilteredBytes = unfilteredAll;
-  if (best.form.plte === null && Math.abs(best.bytes / unfilteredBytes - 1) < 0.5) {
+  // Banded rows only pay where the two plans are close, or where brute owns most of the image and a small head of
+  // unfiltered rows helps (i003 shape). Neither: a plain unfiltered screenshot.
+  const gap = Math.abs(best.bytes / unfilteredBytes - 1);
+  if (best.form.plte === null && (gap < 0.15 || (gap > 0.4 && gap < 0.5))) {
     const brute = chooseFilters(best.form, width, height, 'brute');
-    for (const [frac, flip] of [[0.5, false], [0.32, true], [0.4, true]]) {
+    for (const [frac, flip] of [[0.5, false], [0.32, true], [0.42, true]]) {
       const cut = Math.floor(height * frac);
       const types = new Uint8Array(height);
       for (let y = 0; y < height; y++) types[y] = (y < cut) !== flip ? brute[y] : 0;
@@ -76,8 +79,13 @@ function squeeze(rgba, width, height) {
   }
   // Our stream is kept only when zlib inflates it back to exactly the filtered rows (and it is the smaller).
   // Points per byte rise as the image's own scale falls, so the little instances get the deeper parse.
-  const len = plan.length;
-  const K = len < 1200000 ? { iterations: 8, patience: 4, depth: 768 } : len < 2200000 ? { iterations: 3, patience: 2, depth: 384 } : { iterations: 2, patience: 2, depth: 256 };
+  // Every instance's bytes cost the same wall second, but a byte is worth 13x more on the smallest ones: spend there.
+  const K =
+    plan.length < 1200000
+      ? { iterations: 7, patience: 4, depth: 640 }
+      : best.form.bpp === 4
+        ? { iterations: 3, patience: 3, depth: 384 }
+        : { iterations: 3, patience: 2, depth: 512 };
   const mine = zlibOf(plan, K);
   const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(plan.buffer, plan.byteOffset, plan.length));
   return pngOf(width, height, best.form, exact && mine.length < best.zlib.length ? mine : best.zlib);

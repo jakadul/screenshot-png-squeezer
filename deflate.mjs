@@ -213,6 +213,15 @@ function costsFromCounts(ll, dd, llCost, dCost) {
   for (let s = 0; s < 30; s++) dCost[s] = dd[s] === 0 ? lt + 1 : lt - Math.log2(dd[s]);
 }
 
+/** A deterministic 0..1 stream, so a jittered round repeats byte for byte on the next run. */
+function lcg(seed) {
+  let x = (seed * 2654435761) >>> 0;
+  return () => {
+    x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    return x / 4294967296;
+  };
+}
+
 /** Whether the parse skips the lengths a continued position offers as cheaply (exact; off only to test it). */
 let PRUNE = true;
 const lstep = new Float64Array(259);
@@ -224,7 +233,8 @@ let dpLen = null;
 let dpDist = null;
 
 /** The cheapest parse of bytes [s, e) under the symbol costs, appended to `out`. */
-function optimalParse(data, m, s, e, llCost, dCost, out) {
+let rndNow = null;
+function optimalParse(data, m, s, e, llCost, dCost, out, jitter = 0) {
   const n = e - s;
   if (dpCost === null || dpCost.length < n + 1) {
     // Allocated once at the largest size expected (a 1280 x 720 RGBA image), so memory is not churned.
@@ -292,7 +302,7 @@ function optimalParse(data, m, s, e, llCost, dCost, out) {
       if (L > room) L = room;
       if (L <= prevL) break;
       const d = dist[k];
-      const dc = c + dsymCost[DIST_SYM[d]];
+      const dc = jitter > 0 ? c + dsymCost[DIST_SYM[d]] + rndNow() * jitter : c + dsymCost[DIST_SYM[d]];
       if (i + L <= covered) {
         prevL = L;
         continue;
@@ -441,12 +451,15 @@ function giveParse(p) {
 }
 
 /** One round of a trajectory {trial, best, bits} over bytes [s, e): costs from its last parse, a new parse. */
-function step(data, m, s, e, tr) {
+function step(data, m, s, e, tr, jitter = 0) {
   const old = tr.trial;
   countsOf(old, 0, old.n, llIt, ddIt);
   costsFromCounts(llIt, ddIt, llCostIt, dCostIt);
+  // A converged parse repeats itself; a randomised round prices every match a nudge dearer at random so it explores
+  // near ties instead (zopfli's randomised rounds). Deterministic: the seed is the trajectory's round number.
+  if (jitter > 0) rndNow = lcg(tr.seed++);
   const next = takeParse(Math.max(1024, Math.min(e - s, 2 * old.n)));
-  optimalParse(data, m, s, e, llCostIt, dCostIt, next);
+  optimalParse(data, m, s, e, llCostIt, dCostIt, next, jitter);
   const bits = rangeBits(next, 0, next.n);
   tr.trial = next;
   let gain = false;
@@ -465,27 +478,28 @@ function step(data, m, s, e, tr) {
  * costs from its last parse; with several seeds each runs `probe` rounds and the cheapest goes on alone, until
  * `iterations` rounds in all or `patience` rounds without a gain. Returns {parse, bits}.
  */
-function optimizeRange(data, m, s, e, seeds, iterations, patience, probe) {
-  const trs = seeds.map((seed) => ({ trial: seed, best: seed, bits: rangeBits(seed, 0, seed.n) }));
+function optimizeRange(data, m, s, e, seeds, iterations, patience, probe, jitter = 0) {
+  const trs = seeds.map((seed, k) => ({ trial: seed, best: seed, bits: rangeBits(seed, 0, seed.n), seed: k + 1 }));
   let it = 0;
+  let k0 = 0;
   if (trs.length > 1) {
-    for (const tr of trs) for (let k = 0; k < probe; k++) step(data, m, s, e, tr);
+    for (const tr of trs) for (let k = k0 = 0; k < probe; k++) step(data, m, s, e, tr);
     it = probe;
   }
   const tr = trs.reduce((x, y) => (y.bits < x.bits ? y : x));
-  for (let stale = 0; it < iterations && stale < patience; it++) stale = step(data, m, s, e, tr) ? 0 : stale + 1;
+  for (let stale = 0; it < iterations && stale < patience; it++) stale = step(data, m, s, e, tr, jitter) ? 0 : stale + 1;
   return { parse: tr.best, bits: tr.bits };
 }
 
 /** Optimise each block between byte bounds from its seeds (seedsOf(k, s, e) for block k); returns {parse, starts, bits}. */
-function optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe) {
+function optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe, jitter) {
   const out = new Parse(1 << 16);
   const starts = [];
   let bits = 0;
   for (let k = 0; k + 1 < bounds.length; k++) {
     const s = bounds[k];
     const e = bounds[k + 1];
-    const r = optimizeRange(data, m, s, e, seedsOf(k, s, e), iterations, patience, probe);
+    const r = optimizeRange(data, m, s, e, seedsOf(k, s, e), iterations, patience, probe, jitter);
     starts.push(out.n);
     for (let i = 0; i < r.parse.n; i++) out.push(r.parse.len[i], r.parse.val[i]);
     bits += r.bits;
@@ -500,7 +514,7 @@ function optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe) {
  * iterations, patience, literalSeed, literalBits and probe (each block's rounds: optimizeRange), prune (optimalParse), log (a
  * function told what each stage reached).
  */
-export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 64, iterations = 3, patience = 2, literalSeed = 32, literalBits = 0.4, probe = 2, prune = true, log = null } = {}) {
+export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 64, iterations = 3, patience = 2, literalSeed = 32, literalBits = 0.4, probe = 2, prune = true, jitter = 0, log = null } = {}) {
   const lap = (what) => {
     if (log !== null) log(what);
   };
@@ -530,7 +544,7 @@ export function deflateRaw(data, { depth = 512, warmup = 1, splits = 1, cands = 
       }
       return seeds;
     };
-    const next = optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe);
+    const next = optimizeBlocks(data, m, bounds, seedsOf, iterations, patience, probe, jitter);
     lap(`split ${bounds.length - 1} blocks ${next.bits >> 3}`);
     if (next.bits >= prev.bits) break;
     res = next;

@@ -182,3 +182,35 @@ export function chooseFilters(form, width, height, how) {
   }
   return types;
 }
+
+/**
+ * One centred refinement pass over an existing plan: each row's type is re-chosen against the 32 KiB actually
+ * written before it in this plan (rows right to left, so that window is already settled), keeping only the
+ * changes that shrink the row. Greedy left-to-right picks rows before its neighbours are known; this repairs them.
+ */
+export function refineFilters(form, width, height, types) {
+  const stride = width * form.bpp;
+  const raw = applyFilters(form, width, height, types);
+  const trial = new Uint8Array(stride + 1);
+  for (let y = height - 1; y >= 0; y--) {
+    const at = y * (stride + 1);
+    let best = deflateSync(raw.subarray(at, at + stride + 1), { level: 6, memLevel: 9, dictionary: raw.subarray(Math.max(0, at - 32768), at) }).length;
+    let pick = types[y];
+    for (let t = 0; t < 5; t++) {
+      if (t === pick) continue;
+      trial[0] = t;
+      filterRow(t, form.samples, y * stride, stride, form.bpp, y === 0, trial, 1);
+      const c = deflateSync(trial, { level: 6, memLevel: 9, dictionary: raw.subarray(Math.max(0, at - 32768), at) }).length;
+      if (c < best) {
+        best = c;
+        pick = t;
+      }
+    }
+    if (pick !== types[y]) {
+      types[y] = pick;
+      raw[at] = pick;
+      filterRow(pick, form.samples, y * stride, stride, form.bpp, y === 0, raw, at + 1);
+    }
+  }
+  return types;
+}
