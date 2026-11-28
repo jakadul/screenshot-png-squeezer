@@ -77,7 +77,7 @@ function squeeze(rgba, width, height) {
   // Our stream is kept only when zlib inflates it back to exactly the filtered rows (and it is the smaller).
   // Points per byte rise as the image's own scale falls, so the little instances get the deeper parse.
   const len = plan.length;
-  const K = len < 1200000 ? { iterations: 6, patience: 3, depth: 640 } : len < 2200000 ? { iterations: 2, patience: 2, depth: 256 } : { iterations: 1, patience: 1, depth: 96 };
+  const K = len < 1200000 ? { iterations: 8, patience: 4, depth: 768 } : len < 2200000 ? { iterations: 3, patience: 2, depth: 384 } : { iterations: 2, patience: 2, depth: 256 };
   const mine = zlibOf(plan, K);
   const exact = Buffer.from(inflateSync(mine)).equals(Buffer.from(plan.buffer, plan.byteOffset, plan.length));
   return pngOf(width, height, best.form, exact && mine.length < best.zlib.length ? mine : best.zlib);
