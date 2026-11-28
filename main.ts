@@ -62,9 +62,9 @@ function squeeze(rgba, width, height) {
   let plan = best.data;
   let planZlib = best.zlib.length;
   const unfilteredBytes = unfilteredAll;
-  if (best.form.plte === null && Math.abs(best.bytes / unfilteredBytes - 1) < 0.15) {
+  if (best.form.plte === null && Math.abs(best.bytes / unfilteredBytes - 1) < 0.5) {
     const brute = chooseFilters(best.form, width, height, 'brute');
-    for (const [frac, flip] of [[0.5, false], [0.32, true]]) {
+    for (const [frac, flip] of [[0.5, false], [0.32, true], [0.4, true]]) {
       const cut = Math.floor(height * frac);
       const types = new Uint8Array(height);
       for (let y = 0; y < height; y++) types[y] = (y < cut) !== flip ? brute[y] : 0;
